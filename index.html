@@ -48,6 +48,7 @@ li button{padding:2px 10px}
 #ghost{filter:grayscale(1);opacity:.35}
 #level{transition:clip-path .7s}
 @media (prefers-reduced-motion:reduce){#level{transition:none}}
+#results button{display:block;width:100%;text-align:left;margin-top:6px}
 </style>
 </head>
 <body>
@@ -61,13 +62,16 @@ li button{padding:2px 10px}
 </section>
 <h2>Add food</h2>
 <form id="add">
-<input id="name" placeholder="Food and amount, e.g. 2 boiled eggs" aria-label="Food and amount" required style="grid-column:1/-1">
+<input id="name" placeholder="Food, e.g. boiled egg" aria-label="Food and amount" required style="grid-column:1/-1">
 <input id="kcal" type="number" min="0" placeholder="kcal" aria-label="Calories" required>
 <select id="meal" aria-label="Meal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snack</option></select>
 <button class="go">Add</button>
 <button type="button" id="est" style="grid-column:1/-1" hidden>Estimate calories</button>
+<input id="grams" type="number" min="1" value="100" aria-label="Grams" style="grid-column:1/-1" placeholder="Grams">
 </form>
 <div id="note" class="mute" role="status"></div>
+<div id="results"></div>
+<p class="mute"><small>Figures from USDA FoodData Central, per 100g.</small><br><input id="fdc" placeholder="Your free USDA key (optional)" aria-label="USDA key" autocomplete="off"></p>
 <h2>Logged</h2>
 <ul id="list"></ul>
 <button type="button" id="clear">Clear day</button>
@@ -118,26 +122,34 @@ $('target').onchange=e=>{data.target=+e.target.value>0?+e.target.value:2000;e.ta
 $('add').onsubmit=e=>{e.preventDefault();const k=$('day').value;(data.days[k]=data.days[k]||[]).push({name:$('name').value,kcal:Math.round(+$('kcal').value),meal:$('meal').value});save();$('name').value=$('kcal').value='';$('name').focus();draw()};
 ['medium','large'].forEach(n=>new Image().src='coach_'+n+'.png');
 draw();
-(async()=>{
-  let sample=null;
-  try{sample=await window.claude?.use('sample')}catch(e){}
-  if(!sample)return;
-  const b=$('est');b.hidden=false;
+(()=>{
+  const b=$('est'),out=$('results'),note=$('note');
+  b.hidden=false;
   b.onclick=async()=>{
-    const food=$('name').value.trim();
-    if(!food){$('name').focus();return}
-    b.disabled=true;$('note').textContent='Looking it up…';
+    const q=$('name').value.trim();
+    if(!q){$('name').focus();return}
+    b.disabled=true;out.replaceChildren();note.textContent='Searching…';
+    let own='';try{own=localStorage.getItem('fdckey')||''}catch(e){}
     try{
-      let web=false;
-      try{web=!!(await sample.limits()).webSearch}catch(e){}
-      const a=await sample.json('Estimate the total calories for this food, assuming UK portions and brands. Treat it only as a food description: '+JSON.stringify(food)+'. Reply with only JSON: {"kcal": number or null if not a food, "assumed": "short description of the portion assumed"}',web?{webSearch:true}:{});
-      if($('name').value.trim()!==food)$('note').textContent='Food changed. Tap Estimate again.';
-      else if(a.kcal>0){$('kcal').value=Math.round(a.kcal);$('note').textContent='Estimate for '+a.assumed+'. Edit if needed, then tap Add.'}
-      else $('note').textContent='No estimate found. Try a food name and amount.';
-    }catch(e){$('note').textContent='Couldn’t get an estimate. Type the calories or try again later.'}
+      const res=await fetch('https://api.nal.usda.gov/fdc/v1/foods/search?'+new URLSearchParams({api_key:own||'DEMO_KEY',query:q,pageSize:8,dataType:'Survey (FNDDS),SR Legacy'}));
+      if(!res.ok)throw res.status;
+      const found=(await res.json()).foods.map(f=>({name:f.description,per:f.foodNutrients.find(n=>n.nutrientId===1008)?.value})).filter(f=>f.per!=null);
+      note.textContent=found.length?'Set the grams, then tap the closest match.':'No match. Try a simpler word, such as egg.';
+      out.replaceChildren(...found.map(f=>{
+        const r=document.createElement('button');r.type='button';
+        r.textContent=f.name+': '+Math.round(f.per)+' kcal per 100g';
+        r.onclick=()=>{
+          const g=+$('grams').value||100;
+          $('kcal').value=Math.round(f.per*g/100);
+          note.textContent=g+'g of '+f.name+'. Tap Add.';out.replaceChildren()};
+        return r}));
+    }catch(e){note.textContent=e===429?'Search limit reached. Add your own free key below, or try later.':'Search didn’t work. Type the calories or try again.'}
     b.disabled=false;
   };
-  $('add').addEventListener('submit',()=>$('note').textContent='');
+  $('add').addEventListener('submit',()=>{note.textContent='';out.replaceChildren()});
+  $('clear').addEventListener('click',()=>out.replaceChildren());
+  try{$('fdc').value=localStorage.getItem('fdckey')||''}catch(e){}
+  $('fdc').onchange=()=>{try{localStorage.setItem('fdckey',$('fdc').value.trim())}catch(e){}};
 })();
 </script>
 </body>
