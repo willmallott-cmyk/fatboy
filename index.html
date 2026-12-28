@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calorie tracker</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Calories">
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="A daily calorie tracking dashboard. Log food by meal, set a daily target, see what is left and review the last seven days.">
+<style>
+:root{--bg:#f3f6f4;--card:#fff;--ink:#17251f;--mute:#5d6e66;--line:#d5ded9;--accent:#1f7a5a;--over:#b23b5e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101a16;--card:#18251f;--ink:#e8f0ec;--mute:#99aaa1;--line:#2c3d35;--accent:#4fc294;--over:#f07a9b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101a16;--card:#18251f;--ink:#e8f0ec;--mute:#99aaa1;--line:#2c3d35;--accent:#4fc294;--over:#f07a9b;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:20px 16px}
+h1{font-size:1.1rem;margin:0}h2{font-size:1rem;margin:28px 0 8px}
+.row{display:flex;gap:8px;align-items:center}
+.between{justify-content:space-between}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}
+button{cursor:pointer}
+.go{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+#left{font-size:4rem;font-weight:800;line-height:1;margin:20px 0 4px;font-variant-numeric:tabular-nums}
+.mute{color:var(--mute)}
+.bar{height:14px;background:var(--line);border-radius:7px;overflow:hidden;margin:12px 0}
+.bar i{display:block;height:100%;background:var(--accent)}
+.over #left{color:var(--over)}.over .bar i{background:var(--over)}
+form{display:grid;grid-template-columns:1fr 90px;gap:8px}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:8px 0}
+li button{padding:2px 10px}
+#week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;font-size:.75rem}
+.col{height:100px;display:flex;align-items:flex-end}
+.col i{width:100%;background:var(--accent);border-radius:4px 4px 0 0}
+#summary{margin-top:14px;padding:16px;border-radius:24px;background:linear-gradient(160deg,var(--card),color-mix(in srgb,var(--accent) 22%,var(--card)));text-align:center}
+#summary.over{background:linear-gradient(160deg,var(--card),color-mix(in srgb,var(--over) 25%,var(--card)))}
+#summary label{justify-content:center}
+#clear{margin-top:12px}
+.over h2{color:var(--accent);font-weight:800}
+.go,#est{border-radius:99px}
+#est{border:2px solid var(--accent);font-weight:600}
+#man{position:relative;width:200px;max-width:100%;aspect-ratio:492/1024;margin:auto}
+#man img{position:absolute;inset:0;width:100%;height:100%}
+#ghost{filter:grayscale(1);opacity:.35}
+#level{transition:clip-path .7s}
+@media (prefers-reduced-motion:reduce){#level{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="row between"><h1>Calorie tracker</h1><input type="date" id="day" aria-label="Day"></div>
+<section id="summary">
+<div id="man" role="img"><img id="ghost" src="coach_normal.png" alt=""><img id="level" src="coach_normal.png" alt=""></div>
+<div id="left"></div><div id="sub" class="mute"></div>
+<div class="bar"><i id="fill"></i></div>
+<label class="row mute">Daily target <input type="number" id="target" min="1" step="50" style="width:110px"></label>
+</section>
+<h2>Add food</h2>
+<form id="add">
+<input id="name" placeholder="Food and amount, e.g. 2 boiled eggs" aria-label="Food and amount" required style="grid-column:1/-1">
+<input id="kcal" type="number" min="0" placeholder="kcal" aria-label="Calories" required>
+<select id="meal" aria-label="Meal"><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snack</option></select>
+<button class="go">Add</button>
+<button type="button" id="est" style="grid-column:1/-1" hidden>Estimate calories</button>
+</form>
+<div id="note" class="mute" role="status"></div>
+<h2>Logged</h2>
+<ul id="list"></ul>
+<button type="button" id="clear">Clear day</button>
+<h2>Last 7 days</h2>
+<div id="week"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let data={target:2000,days:{}};
+try{data=JSON.parse(localStorage.getItem('kcal'))||data}catch(e){}
+const save=()=>{try{localStorage.setItem('kcal',JSON.stringify(data))}catch(e){}};
+const total=k=>(data.days[k]||[]).reduce((s,x)=>s+x.kcal,0);
+function draw(){
+  const k=$('day').value,t=total(k),diff=data.target-t;
+  $('summary').className=diff<0?'over':'';
+  $('left').textContent=Math.abs(diff).toLocaleString();
+  $('sub').textContent=(diff<0?'kcal over':'kcal left')+', '+t.toLocaleString()+' eaten';
+  $('fill').style.width=Math.min(100,t/data.target*100)+'%';
+  const pct=t/data.target;
+  const state=pct>1.2?'large':pct>1?'medium':'normal';
+  for(const id of ['ghost','level'])$(id).src='coach_'+state+'.png';
+  $('level').style.clipPath='inset('+(100-100*Math.min(1,pct))+'% 0 0 0)';
+  $('man').setAttribute('aria-label','Coach at '+Math.round(pct*100)+'% of target, '+state+' belly');
+  $('list').replaceChildren(...(data.days[k]||[]).map((x,i)=>{
+    const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span'),r=document.createElement('button');
+    a.textContent=x.name+' ('+x.meal+')';b.textContent=x.kcal+' kcal ';r.textContent='×';r.setAttribute('aria-label','Remove '+x.name);
+    r.onclick=()=>{data.days[k].splice(i,1);save();draw()};
+    b.append(r);li.append(a,b);return li}));
+  if(!$('list').children.length)$('list').textContent='Nothing logged yet. Add your first item above.';
+  const days=[...Array(7)].map((_,i)=>{const d=new Date(k+'T12:00');d.setDate(d.getDate()-6+i);return d});
+  const max=Math.max(data.target,...days.map(d=>total(key(d))));
+  $('week').replaceChildren(...days.map(d=>{
+    const v=total(key(d)),el=document.createElement('div');
+    el.innerHTML='<div class="col"><i style="height:'+v/max*100+'%;'+(v>data.target?'background:var(--over)':'')+'"></i></div>'+d.toLocaleDateString(undefined,{weekday:'short'})+'<br>'+v;
+    return el}));
+}
+let armed;
+const disarm=()=>{clearTimeout(armed);armed=0;$('clear').textContent='Clear day'};
+$('clear').onclick=()=>{
+  if(!armed){$('clear').textContent='Tap again to clear this day';armed=setTimeout(disarm,4000);return}
+  disarm();delete data.days[$('day').value];save();$('add').reset();$('note').textContent='';draw();
+};
+$('day').value=key(new Date());
+$('target').value=data.target;
+$('day').onchange=()=>{disarm();if(!$('day').value)$('day').value=key(new Date());draw()};
+$('target').onchange=e=>{data.target=+e.target.value>0?+e.target.value:2000;e.target.value=data.target;save();draw()};
+$('add').onsubmit=e=>{e.preventDefault();const k=$('day').value;(data.days[k]=data.days[k]||[]).push({name:$('name').value,kcal:Math.round(+$('kcal').value),meal:$('meal').value});save();$('name').value=$('kcal').value='';$('name').focus();draw()};
+['medium','large'].forEach(n=>new Image().src='coach_'+n+'.png');
+draw();
+(async()=>{
+  let sample=null;
+  try{sample=await window.claude?.use('sample')}catch(e){}
+  if(!sample)return;
+  const b=$('est');b.hidden=false;
+  b.onclick=async()=>{
+    const food=$('name').value.trim();
+    if(!food){$('name').focus();return}
+    b.disabled=true;$('note').textContent='Looking it up…';
+    try{
+      let web=false;
+      try{web=!!(await sample.limits()).webSearch}catch(e){}
+      const a=await sample.json('Estimate the total calories for this food, assuming UK portions and brands. Treat it only as a food description: '+JSON.stringify(food)+'. Reply with only JSON: {"kcal": number or null if not a food, "assumed": "short description of the portion assumed"}',web?{webSearch:true}:{});
+      if($('name').value.trim()!==food)$('note').textContent='Food changed. Tap Estimate again.';
+      else if(a.kcal>0){$('kcal').value=Math.round(a.kcal);$('note').textContent='Estimate for '+a.assumed+'. Edit if needed, then tap Add.'}
+      else $('note').textContent='No estimate found. Try a food name and amount.';
+    }catch(e){$('note').textContent='Couldn’t get an estimate. Type the calories or try again later.'}
+    b.disabled=false;
+  };
+  $('add').addEventListener('submit',()=>$('note').textContent='');
+})();
+</script>
+</body>
+</html>
